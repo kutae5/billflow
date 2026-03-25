@@ -1,0 +1,128 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { formatCurrency } from "@/lib/utils";
+import type { InvoiceWithClient } from "@/types/database";
+import { Send, CheckCircle, Trash2 } from "lucide-react";
+
+interface InvoiceListProps {
+  invoices: InvoiceWithClient[];
+}
+
+const statusStyles: Record<string, string> = {
+  draft: "bg-gray-100 text-gray-700",
+  sent: "bg-blue-100 text-blue-700",
+  paid: "bg-green-100 text-green-700",
+  overdue: "bg-red-100 text-red-700",
+  cancelled: "bg-gray-100 text-gray-500",
+};
+
+const statusLabels: Record<string, string> = {
+  draft: "초안",
+  sent: "발송됨",
+  paid: "수금완료",
+  overdue: "연체",
+  cancelled: "취소",
+};
+
+export function InvoiceList({ invoices }: InvoiceListProps) {
+  const router = useRouter();
+
+  async function updateStatus(id: string, status: string) {
+    const supabase = createClient();
+    const update: Record<string, unknown> = { status };
+    if (status === "sent") update.sent_at = new Date().toISOString();
+    if (status === "paid") update.paid_at = new Date().toISOString();
+
+    await supabase.from("invoices").update(update).eq("id", id);
+    router.refresh();
+    window.location.reload();
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm("이 청구서를 삭제하시겠습니까?")) return;
+
+    const supabase = createClient();
+    await supabase.from("invoice_items").delete().eq("invoice_id", id);
+    await supabase.from("invoices").delete().eq("id", id);
+    router.refresh();
+    window.location.reload();
+  }
+
+  if (invoices.length === 0) {
+    return (
+      <div className="text-center py-12">
+        <p className="text-gray-500">아직 청구서가 없습니다.</p>
+        <p className="text-gray-400 text-sm mt-1">
+          위의 &quot;새 청구서&quot; 버튼으로 시작하세요.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full">
+        <thead>
+          <tr className="text-left text-sm text-gray-500 border-b border-gray-200">
+            <th className="pb-3 font-medium">번호</th>
+            <th className="pb-3 font-medium">고객</th>
+            <th className="pb-3 font-medium">상태</th>
+            <th className="pb-3 font-medium">금액</th>
+            <th className="pb-3 font-medium">발행일</th>
+            <th className="pb-3 font-medium">마감일</th>
+            <th className="pb-3 font-medium w-32">관리</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100">
+          {invoices.map((inv) => (
+            <tr key={inv.id} className="text-sm">
+              <td className="py-3 font-medium text-gray-900">{inv.invoice_number}</td>
+              <td className="py-3 text-gray-700">{inv.clients.company_name}</td>
+              <td className="py-3">
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${statusStyles[inv.status]}`}
+                >
+                  {statusLabels[inv.status]}
+                </span>
+              </td>
+              <td className="py-3 text-gray-700">{formatCurrency(inv.total_amount)}</td>
+              <td className="py-3 text-gray-500">{inv.issue_date}</td>
+              <td className="py-3 text-gray-500">{inv.due_date}</td>
+              <td className="py-3">
+                <div className="flex gap-1">
+                  {inv.status === "draft" && (
+                    <button
+                      onClick={() => updateStatus(inv.id, "sent")}
+                      className="p-1.5 text-gray-400 hover:text-blue-600 transition-colors"
+                      title="발송 처리"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  )}
+                  {(inv.status === "sent" || inv.status === "overdue") && (
+                    <button
+                      onClick={() => updateStatus(inv.id, "paid")}
+                      className="p-1.5 text-gray-400 hover:text-green-600 transition-colors"
+                      title="수금 완료"
+                    >
+                      <CheckCircle className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => handleDelete(inv.id)}
+                    className="p-1.5 text-gray-400 hover:text-red-600 transition-colors"
+                    title="삭제"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
