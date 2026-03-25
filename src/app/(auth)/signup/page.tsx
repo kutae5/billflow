@@ -12,6 +12,7 @@ export default function SignupPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [emailSent, setEmailSent] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -25,13 +26,20 @@ export default function SignupPage() {
     setLoading(true);
 
     const supabase = createClient();
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
     });
 
     if (error) {
       setError(error.message);
+      setLoading(false);
+      return;
+    }
+
+    // 이메일 인증이 필요한 경우
+    if (data.user && !data.session) {
+      setEmailSent(true);
       setLoading(false);
       return;
     }
@@ -50,6 +58,31 @@ export default function SignupPage() {
           <p className="mt-2 text-gray-600">무료로 시작하세요</p>
         </div>
 
+        {emailSent ? (
+          <div className="bg-white p-8 rounded-xl shadow-sm border border-gray-200 text-center">
+            <div className="w-16 h-16 bg-brand-50 rounded-full flex items-center justify-center mx-auto mb-4">
+              <svg className="w-8 h-8 text-brand-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <h2 className="text-xl font-bold text-gray-900 mb-2">이메일을 확인해주세요</h2>
+            <p className="text-gray-600 mb-4">
+              <span className="font-medium text-gray-900">{email}</span>
+              (으)로 인증 메일을 보냈습니다.
+              <br />
+              메일의 링크를 클릭하면 가입이 완료됩니다.
+            </p>
+            <p className="text-sm text-gray-500">
+              메일이 안 보이면 스팸 폴더를 확인해주세요.
+            </p>
+            <Link
+              href="/login"
+              className="inline-block mt-6 px-6 py-2.5 bg-brand-600 text-white rounded-lg font-medium hover:bg-brand-700 transition-colors"
+            >
+              로그인 페이지로
+            </Link>
+          </div>
+        ) : (
         <form
           onSubmit={handleSubmit}
           className="bg-white p-8 rounded-xl shadow-sm border border-gray-200 space-y-5"
@@ -122,6 +155,7 @@ export default function SignupPage() {
             </Link>
           </p>
         </form>
+        )}
       </div>
     </div>
   );

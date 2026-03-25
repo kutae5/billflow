@@ -196,6 +196,14 @@ export function InvoiceForm({ clients, onClose }: InvoiceFormProps) {
               </button>
             </div>
 
+            <div className="flex gap-3 items-center text-xs text-gray-500 font-medium mb-1 px-1">
+              <span className="flex-1">설명</span>
+              <span className="w-20 text-center">수량</span>
+              <span className="w-32 text-center">단가</span>
+              <span className="w-28 text-right">금액</span>
+              <span className="w-8"></span>
+            </div>
+
             <div className="space-y-3">
               {items.map((item, index) => (
                 <div key={index} className="flex gap-3 items-start">

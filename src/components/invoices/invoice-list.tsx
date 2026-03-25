@@ -4,7 +4,9 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
 import type { InvoiceWithClient } from "@/types/database";
-import { Send, CheckCircle, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { Send, CheckCircle, Trash2, Loader2, Eye } from "lucide-react";
+import { useState } from "react";
 
 interface InvoiceListProps {
   invoices: InvoiceWithClient[];
@@ -28,6 +30,33 @@ const statusLabels: Record<string, string> = {
 
 export function InvoiceList({ invoices }: InvoiceListProps) {
   const router = useRouter();
+  const [sendingId, setSendingId] = useState<string | null>(null);
+
+  async function handleSendEmail(id: string) {
+    if (!confirm("이 청구서를 고객 이메일로 발송하시겠습니까?")) return;
+
+    setSendingId(id);
+    try {
+      const res = await fetch("/api/invoices/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invoiceId: id }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        alert(`발송 실패: ${data.error}`);
+        return;
+      }
+
+      alert("청구서가 이메일로 발송되었습니다!");
+      window.location.reload();
+    } catch {
+      alert("발송 중 오류가 발생했습니다.");
+    } finally {
+      setSendingId(null);
+    }
+  }
 
   async function updateStatus(id: string, status: string) {
     const supabase = createClient();
@@ -92,13 +121,25 @@ export function InvoiceList({ invoices }: InvoiceListProps) {
               <td className="py-3 text-gray-500">{inv.due_date}</td>
               <td className="py-3">
                 <div className="flex gap-1">
+                  <Link
+                    href={`/invoices/${inv.id}`}
+                    className="p-1.5 text-gray-400 hover:text-brand-600 transition-colors"
+                    title="상세보기"
+                  >
+                    <Eye className="w-4 h-4" />
+                  </Link>
                   {inv.status === "draft" && (
                     <button
-                      onClick={() => updateStatus(inv.id, "sent")}
-                      className="p-1.5 text-gray-400 hover:text-blue-600 transition-colors"
-                      title="발송 처리"
+                      onClick={() => handleSendEmail(inv.id)}
+                      disabled={sendingId === inv.id}
+                      className="p-1.5 text-gray-400 hover:text-blue-600 disabled:opacity-50 transition-colors"
+                      title="이메일로 발송"
                     >
-                      <Send className="w-4 h-4" />
+                      {sendingId === inv.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
                     </button>
                   )}
                   {(inv.status === "sent" || inv.status === "overdue") && (
