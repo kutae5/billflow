@@ -1,32 +1,46 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 import { ClientForm } from "./client-form";
 import type { Client } from "@/types/database";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Trash2, Loader2 } from "lucide-react";
 
 interface ClientListProps {
   clients: Client[];
+  onRefresh?: () => void;
 }
 
-export function ClientList({ clients }: ClientListProps) {
-  const router = useRouter();
+export function ClientList({ clients, onRefresh }: ClientListProps) {
   const [editingClient, setEditingClient] = useState<Client | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  async function handleDelete(id: string) {
-    if (!confirm("이 고객을 삭제하시겠습니까?")) return;
+  async function handleDelete(id: string, companyName: string) {
+    if (!confirm(`"${companyName}" 고객을 삭제하시겠습니까?`)) return;
 
-    const supabase = createClient();
-    const { error } = await supabase.from("clients").delete().eq("id", id);
+    setDeletingId(id);
+    try {
+      const res = await fetch("/api/clients", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
 
-    if (error) {
-      alert("삭제에 실패했습니다. 이 고객에게 발행된 청구서가 있을 수 있습니다.");
-      return;
+      if (!res.ok) {
+        const data = await res.json();
+        alert(data.error || "삭제에 실패했습니다.");
+        return;
+      }
+      onRefresh?.();
+    } catch {
+      alert("삭제 중 오류가 발생했습니다.");
+    } finally {
+      setDeletingId(null);
     }
+  }
 
-    router.refresh();
+  function handleEditClose() {
+    setEditingClient(null);
+    onRefresh?.();
   }
 
   if (clients.length === 0) {
@@ -72,11 +86,16 @@ export function ClientList({ clients }: ClientListProps) {
                       <Pencil className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => handleDelete(client.id)}
-                      className="p-1.5 text-gray-400 hover:text-red-600 transition-colors"
+                      onClick={() => handleDelete(client.id, client.company_name)}
+                      disabled={deletingId === client.id}
+                      className="p-1.5 text-gray-400 hover:text-red-600 disabled:opacity-50 transition-colors"
                       title="삭제"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      {deletingId === client.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-4 h-4" />
+                      )}
                     </button>
                   </div>
                 </td>
@@ -89,7 +108,7 @@ export function ClientList({ clients }: ClientListProps) {
       {editingClient && (
         <ClientForm
           client={editingClient}
-          onClose={() => setEditingClient(null)}
+          onClose={handleEditClose}
         />
       )}
     </>

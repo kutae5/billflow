@@ -1,15 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
 import type { InvoiceWithClient } from "@/types/database";
 import Link from "next/link";
-import { Send, CheckCircle, Trash2, Loader2, Eye } from "lucide-react";
+import { Send, CheckCircle, Trash2, Loader2, Eye, Pencil } from "lucide-react";
 import { useState } from "react";
 
 interface InvoiceListProps {
   invoices: InvoiceWithClient[];
+  onEdit?: (invoiceId: string) => void;
+  onRefresh?: () => void;
 }
 
 const statusStyles: Record<string, string> = {
@@ -28,9 +29,9 @@ const statusLabels: Record<string, string> = {
   cancelled: "취소",
 };
 
-export function InvoiceList({ invoices }: InvoiceListProps) {
-  const router = useRouter();
+export function InvoiceList({ invoices, onEdit, onRefresh }: InvoiceListProps) {
   const [sendingId, setSendingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   async function handleSendEmail(id: string) {
     if (!confirm("이 청구서를 고객 이메일로 발송하시겠습니까?")) return;
@@ -50,7 +51,7 @@ export function InvoiceList({ invoices }: InvoiceListProps) {
       }
 
       alert("청구서가 이메일로 발송되었습니다!");
-      window.location.reload();
+      onRefresh?.();
     } catch {
       alert("발송 중 오류가 발생했습니다.");
     } finally {
@@ -58,25 +59,39 @@ export function InvoiceList({ invoices }: InvoiceListProps) {
     }
   }
 
-  async function updateStatus(id: string, status: string) {
-    const supabase = createClient();
-    const update: Record<string, unknown> = { status };
-    if (status === "sent") update.sent_at = new Date().toISOString();
-    if (status === "paid") update.paid_at = new Date().toISOString();
+  async function handleMarkPaid(id: string) {
+    if (!confirm("수금 완료 처리하시겠습니까?")) return;
 
-    await supabase.from("invoices").update(update).eq("id", id);
-    router.refresh();
-    window.location.reload();
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("invoices")
+      .update({ status: "paid", paid_at: new Date().toISOString() } as Record<string, unknown>)
+      .eq("id", id);
+
+    if (error) {
+      alert("처리에 실패했습니다.");
+      return;
+    }
+    onRefresh?.();
   }
 
   async function handleDelete(id: string) {
-    if (!confirm("이 청구서를 삭제하시겠습니까?")) return;
+    if (!confirm("이 청구서를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.")) return;
 
-    const supabase = createClient();
-    await supabase.from("invoice_items").delete().eq("invoice_id", id);
-    await supabase.from("invoices").delete().eq("id", id);
-    router.refresh();
-    window.location.reload();
+    setDeletingId(id);
+    try {
+      const res = await fetch(`/api/invoices/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json();
+        alert(`삭제 실패: ${data.error}`);
+        return;
+      }
+      onRefresh?.();
+    } catch {
+      alert("삭제 중 오류가 발생했습니다.");
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   if (invoices.length === 0) {
@@ -101,7 +116,7 @@ export function InvoiceList({ invoices }: InvoiceListProps) {
             <th className="pb-3 font-medium">금액</th>
             <th className="pb-3 font-medium">발행일</th>
             <th className="pb-3 font-medium">마감일</th>
-            <th className="pb-3 font-medium w-32">관리</th>
+            <th className="pb-3 font-medium w-36">관리</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-100">
@@ -130,6 +145,15 @@ export function InvoiceList({ invoices }: InvoiceListProps) {
                   </Link>
                   {inv.status === "draft" && (
                     <button
+                      onClick={() => onEdit?.(inv.id)}
+                      className="p-1.5 text-gray-400 hover:text-brand-600 transition-colors"
+                      title="수정"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                  )}
+                  {inv.status === "draft" && (
+                    <button
                       onClick={() => handleSendEmail(inv.id)}
                       disabled={sendingId === inv.id}
                       className="p-1.5 text-gray-400 hover:text-blue-600 disabled:opacity-50 transition-colors"
@@ -144,7 +168,7 @@ export function InvoiceList({ invoices }: InvoiceListProps) {
                   )}
                   {(inv.status === "sent" || inv.status === "overdue") && (
                     <button
-                      onClick={() => updateStatus(inv.id, "paid")}
+                      onClick={() => handleMarkPaid(inv.id)}
                       className="p-1.5 text-gray-400 hover:text-green-600 transition-colors"
                       title="수금 완료"
                     >
@@ -153,10 +177,15 @@ export function InvoiceList({ invoices }: InvoiceListProps) {
                   )}
                   <button
                     onClick={() => handleDelete(inv.id)}
-                    className="p-1.5 text-gray-400 hover:text-red-600 transition-colors"
+                    disabled={deletingId === inv.id}
+                    className="p-1.5 text-gray-400 hover:text-red-600 disabled:opacity-50 transition-colors"
                     title="삭제"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    {deletingId === inv.id ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-4 h-4" />
+                    )}
                   </button>
                 </div>
               </td>

@@ -5,38 +5,45 @@ import { useParams, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { Header } from "@/components/layout/header";
 import { InvoicePDFPreview } from "@/components/invoices/invoice-pdf";
+import { InvoiceForm } from "@/components/invoices/invoice-form";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import type { InvoiceDetail, Profile } from "@/types/database";
-import { ArrowLeft, Send, CheckCircle, Loader2 } from "lucide-react";
+import type { InvoiceDetail, Profile, Client } from "@/types/database";
+import { ArrowLeft, Send, CheckCircle, Loader2, Pencil, Trash2 } from "lucide-react";
 
 export default function InvoiceDetailPage() {
   const params = useParams();
   const router = useRouter();
   const [invoice, setInvoice] = useState<InvoiceDetail | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [showEditForm, setShowEditForm] = useState(false);
+
+  async function loadData() {
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    const [invoiceRes, profileRes, clientsRes] = await Promise.all([
+      supabase
+        .from("invoices")
+        .select("*, clients(*), invoice_items(*)")
+        .eq("id", params.id as string)
+        .single(),
+      supabase.from("profiles").select("*").eq("id", user.id).single(),
+      supabase.from("clients").select("*").order("company_name"),
+    ]);
+
+    setInvoice(invoiceRes.data as unknown as InvoiceDetail);
+    setProfile(profileRes.data as unknown as Profile);
+    setClients(clientsRes.data ?? []);
+    setLoading(false);
+  }
 
   useEffect(() => {
-    async function load() {
-      const supabase = createClient();
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      const [invoiceRes, profileRes] = await Promise.all([
-        supabase
-          .from("invoices")
-          .select("*, clients(*), invoice_items(*)")
-          .eq("id", params.id as string)
-          .single(),
-        supabase.from("profiles").select("*").eq("id", user.id).single(),
-      ]);
-
-      setInvoice(invoiceRes.data as unknown as InvoiceDetail);
-      setProfile(profileRes.data as unknown as Profile);
-      setLoading(false);
-    }
-    load();
+    loadData();
   }, [params.id]);
 
   async function handleSend() {
@@ -56,7 +63,7 @@ export default function InvoiceDetailPage() {
         return;
       }
       alert("청구서가 이메일로 발송되었습니다!");
-      window.location.reload();
+      loadData();
     } catch {
       alert("발송 중 오류가 발생했습니다.");
     } finally {
@@ -73,7 +80,32 @@ export default function InvoiceDetailPage() {
       .from("invoices")
       .update({ status: "paid", paid_at: new Date().toISOString() } as Record<string, unknown>)
       .eq("id", invoice.id);
-    window.location.reload();
+    loadData();
+  }
+
+  async function handleDelete() {
+    if (!invoice) return;
+    if (!confirm("이 청구서를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.")) return;
+
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/invoices/${invoice.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json();
+        alert(`삭제 실패: ${data.error}`);
+        setDeleting(false);
+        return;
+      }
+      router.push("/invoices");
+    } catch {
+      alert("삭제 중 오류가 발생했습니다.");
+      setDeleting(false);
+    }
+  }
+
+  function handleEditClose() {
+    setShowEditForm(false);
+    loadData();
   }
 
   if (loading) {
@@ -129,14 +161,22 @@ export default function InvoiceDetailPage() {
         </div>
         <div className="flex gap-3">
           {invoice.status === "draft" && (
-            <button
-              onClick={handleSend}
-              disabled={sending}
-              className="flex items-center gap-2 px-4 py-2.5 bg-brand-600 text-white rounded-lg font-medium hover:bg-brand-700 disabled:opacity-50 transition-colors"
-            >
-              {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              이메일 발송
-            </button>
+            <>
+              <button
+                onClick={() => setShowEditForm(true)}
+                className="flex items-center gap-2 px-4 py-2.5 border border-gray-300 rounded-lg font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+              >
+                <Pencil className="w-4 h-4" /> 수정
+              </button>
+              <button
+                onClick={handleSend}
+                disabled={sending}
+                className="flex items-center gap-2 px-4 py-2.5 bg-brand-600 text-white rounded-lg font-medium hover:bg-brand-700 disabled:opacity-50 transition-colors"
+              >
+                {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                이메일 발송
+              </button>
+            </>
           )}
           {(invoice.status === "sent" || invoice.status === "overdue") && (
             <button
@@ -146,6 +186,15 @@ export default function InvoiceDetailPage() {
               <CheckCircle className="w-4 h-4" /> 수금 완료
             </button>
           )}
+          <button
+            onClick={handleDelete}
+            disabled={deleting}
+            className="flex items-center gap-2 px-4 py-2.5 border border-red-300 text-red-600 rounded-lg font-medium hover:bg-red-50 disabled:opacity-50 transition-colors"
+            title="삭제"
+          >
+            {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+            삭제
+          </button>
         </div>
       </div>
 
@@ -177,8 +226,15 @@ export default function InvoiceDetailPage() {
         <p className="text-sm text-green-600 mb-4">수금 시각: {formatDate(invoice.paid_at)}</p>
       )}
 
-      {/* 청구서 프리뷰 (인쇄/PDF 저장 가능) */}
       <InvoicePDFPreview invoice={invoice} profile={profile} />
+
+      {showEditForm && (
+        <InvoiceForm
+          clients={clients}
+          invoice={invoice}
+          onClose={handleEditClose}
+        />
+      )}
     </div>
   );
 }

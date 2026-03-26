@@ -1,15 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { invoiceSchema } from "@/lib/validations/invoice";
 import { generateInvoiceNumber } from "@/lib/utils";
-import type { Client } from "@/types/database";
+import type { Client, InvoiceDetail } from "@/types/database";
 import { Plus, Trash2 } from "lucide-react";
 
 interface InvoiceFormProps {
   clients: Client[];
+  invoice?: InvoiceDetail;
   onClose: () => void;
 }
 
@@ -19,13 +19,27 @@ interface ItemRow {
   unit_price: number;
 }
 
-export function InvoiceForm({ clients, onClose }: InvoiceFormProps) {
-  const router = useRouter();
+export function InvoiceForm({ clients, invoice, onClose }: InvoiceFormProps) {
+  const isEditing = !!invoice;
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [items, setItems] = useState<ItemRow[]>([
-    { description: "", quantity: 1, unit_price: 0 },
-  ]);
+  const [clientId, setClientId] = useState(invoice?.client_id ?? "");
+  const [issueDate, setIssueDate] = useState(
+    invoice?.issue_date ?? new Date().toISOString().split("T")[0]
+  );
+  const [dueDate, setDueDate] = useState(invoice?.due_date ?? "");
+  const [notes, setNotes] = useState(invoice?.notes ?? "");
+  const [items, setItems] = useState<ItemRow[]>(
+    invoice?.invoice_items?.length
+      ? invoice.invoice_items
+          .sort((a, b) => a.sort_order - b.sort_order)
+          .map((it) => ({
+            description: it.description,
+            quantity: it.quantity,
+            unit_price: it.unit_price,
+          }))
+      : [{ description: "", quantity: 1, unit_price: 0 }]
+  );
 
   function addItem() {
     setItems([...items, { description: "", quantity: 1, unit_price: 0 }]);
@@ -50,12 +64,11 @@ export function InvoiceForm({ clients, onClose }: InvoiceFormProps) {
     e.preventDefault();
     setErrors({});
 
-    const formData = new FormData(e.currentTarget);
     const raw = {
-      client_id: formData.get("client_id") as string,
-      issue_date: formData.get("issue_date") as string,
-      due_date: formData.get("due_date") as string,
-      notes: formData.get("notes") as string,
+      client_id: clientId,
+      issue_date: issueDate,
+      due_date: dueDate,
+      notes,
       items: items.map((item) => ({
         ...item,
         quantity: Number(item.quantity),
@@ -74,65 +87,90 @@ export function InvoiceForm({ clients, onClose }: InvoiceFormProps) {
     }
 
     setLoading(true);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
 
-    const { data: invoice, error: invoiceError } = await supabase
-      .from("invoices")
-      .insert({
-        user_id: user.id,
-        client_id: result.data.client_id,
-        invoice_number: generateInvoiceNumber(),
-        issue_date: result.data.issue_date,
-        due_date: result.data.due_date,
-        notes: result.data.notes,
-        subtotal,
-        tax_amount: taxAmount,
-        total_amount: totalAmount,
-        status: "draft",
-      } as Record<string, unknown>)
-      .select("id")
-      .single();
+    if (isEditing) {
+      // Update via API
+      try {
+        const res = await fetch(`/api/invoices/${invoice.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(result.data),
+        });
+        if (!res.ok) {
+          const data = await res.json();
+          setErrors({ form: data.error || "수정에 실패했습니다." });
+          setLoading(false);
+          return;
+        }
+      } catch {
+        setErrors({ form: "수정 중 오류가 발생했습니다." });
+        setLoading(false);
+        return;
+      }
+    } else {
+      // Create new invoice
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
 
-    if (invoiceError || !invoice) {
-      setErrors({ form: "청구서 생성에 실패했습니다." });
-      setLoading(false);
-      return;
+      const { data: inv, error: invoiceError } = await supabase
+        .from("invoices")
+        .insert({
+          user_id: user.id,
+          client_id: result.data.client_id,
+          invoice_number: generateInvoiceNumber(),
+          issue_date: result.data.issue_date,
+          due_date: result.data.due_date,
+          notes: result.data.notes,
+          subtotal,
+          tax_amount: taxAmount,
+          total_amount: totalAmount,
+          status: "draft",
+        } as Record<string, unknown>)
+        .select("id")
+        .single();
+
+      if (invoiceError || !inv) {
+        setErrors({ form: "청구서 생성에 실패했습니다." });
+        setLoading(false);
+        return;
+      }
+
+      const invData = inv as { id: string };
+      const invoiceItems = result.data.items.map((item, index) => ({
+        invoice_id: invData.id,
+        description: item.description,
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+        amount: item.quantity * item.unit_price,
+        sort_order: index,
+      }));
+
+      const { error: itemsError } = await supabase
+        .from("invoice_items")
+        .insert(invoiceItems as Record<string, unknown>[]);
+
+      if (itemsError) {
+        await supabase.from("invoices").delete().eq("id", invData.id);
+        setErrors({ form: "항목 저장에 실패했습니다." });
+        setLoading(false);
+        return;
+      }
     }
 
-    const inv = invoice as { id: string };
-    const invoiceItems = result.data.items.map((item, index) => ({
-      invoice_id: inv.id,
-      description: item.description,
-      quantity: item.quantity,
-      unit_price: item.unit_price,
-      amount: item.quantity * item.unit_price,
-      sort_order: index,
-    }));
-
-    const { error: itemsError } = await supabase
-      .from("invoice_items")
-      .insert(invoiceItems as Record<string, unknown>[]);
-
-    if (itemsError) {
-      await supabase.from("invoices").delete().eq("id", inv.id);
-      setErrors({ form: "항목 저장에 실패했습니다." });
-      setLoading(false);
-      return;
-    }
-
-    router.refresh();
     onClose();
   }
-
-  const today = new Date().toISOString().split("T")[0];
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
         <div className="p-6 border-b border-gray-200">
-          <h2 className="text-lg font-semibold text-gray-900">새 청구서 작성</h2>
+          <h2 className="text-lg font-semibold text-gray-900">
+            {isEditing ? "청구서 수정" : "새 청구서 작성"}
+          </h2>
+          {isEditing && (
+            <p className="text-sm text-gray-500 mt-1">{invoice.invoice_number}</p>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
@@ -146,7 +184,8 @@ export function InvoiceForm({ clients, onClose }: InvoiceFormProps) {
                 고객 <span className="text-red-500">*</span>
               </label>
               <select
-                name="client_id"
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
                 required
                 className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
               >
@@ -163,9 +202,9 @@ export function InvoiceForm({ clients, onClose }: InvoiceFormProps) {
                 발행일 <span className="text-red-500">*</span>
               </label>
               <input
-                name="issue_date"
                 type="date"
-                defaultValue={today}
+                value={issueDate}
+                onChange={(e) => setIssueDate(e.target.value)}
                 required
                 className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
               />
@@ -175,8 +214,9 @@ export function InvoiceForm({ clients, onClose }: InvoiceFormProps) {
                 마감일 <span className="text-red-500">*</span>
               </label>
               <input
-                name="due_date"
                 type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
                 required
                 className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
               />
@@ -264,7 +304,8 @@ export function InvoiceForm({ clients, onClose }: InvoiceFormProps) {
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">비고</label>
             <textarea
-              name="notes"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
               rows={2}
               className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
             />
@@ -283,7 +324,7 @@ export function InvoiceForm({ clients, onClose }: InvoiceFormProps) {
               disabled={loading}
               className="flex-1 py-2.5 bg-brand-600 text-white rounded-lg font-medium hover:bg-brand-700 disabled:opacity-50 transition-colors"
             >
-              {loading ? "저장 중..." : "청구서 생성"}
+              {loading ? "저장 중..." : isEditing ? "수정 완료" : "청구서 생성"}
             </button>
           </div>
         </form>

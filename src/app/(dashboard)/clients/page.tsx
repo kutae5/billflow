@@ -51,7 +51,7 @@ export default function ClientsPage() {
         {loading ? (
           <div className="text-center py-12 text-gray-500">불러오는 중...</div>
         ) : (
-          <ClientList clients={clients} />
+          <ClientList clients={clients} onRefresh={loadClients} />
         )}
       </div>
 

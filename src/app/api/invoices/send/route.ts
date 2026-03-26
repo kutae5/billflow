@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import type { InvoiceDetail, Profile } from "@/types/database";
 import { formatCurrency } from "@/lib/utils";
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+const resend = new Resend(process.env.RESEND_API_KEY || "re_placeholder");
 
 export async function POST(request: Request) {
   const supabase = await createClient();
